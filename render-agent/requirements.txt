@@ -1,0 +1,4 @@
+# Render agent dependencies.
+# FFmpeg and FFprobe must be installed by the operating system (apt install ffmpeg).
+Pillow>=10.0
+edge-tts>=6.1

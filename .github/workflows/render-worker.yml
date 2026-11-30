@@ -1,0 +1,46 @@
+name: render-worker
+
+# Free scheduled renderer: every 5 minutes, plus a manual dispatch from the
+# portal ("Render now"). concurrency guarantees two runs never claim at once.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+
+concurrency:
+  group: media-factory-render-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+      - name: Install agent dependencies
+        run: pip install -r render-agent/requirements.txt
+
+      - name: Claim and render jobs
+        env:
+          MF_ORIGIN: ${{ vars.MF_ORIGIN }}
+          MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
+          MF_WORKER_ID: gh-${{ github.run_id }}
+          MF_WORKER_LABEL: GitHub Actions runner
+          MF_WORKER_PLATFORM: ubuntu-latest
+          MF_POLL_SECONDS: '10'
+          # Exit before GitHub's 6-hour job ceiling so artifacts finish uploading.
+          MF_MAX_RUNTIME_SECONDS: '19800'
+        run: python render-agent/render_worker.py
