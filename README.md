@@ -1,7 +1,10 @@
 # Media Factory render worker
 
-Free scheduled render agent for the Media Factory cloud studio. It does not
-contain any secret and it never needs the Worker source.
+Free scheduled render agent for the Media Factory cloud studio. It contains no
+secret.
+
+The workflow downloads the exact agent served by the deployment at
+`/render-agent.py`, so the runner always executes the same code as the portal.
 
 ## Required repository settings (one time)
 
@@ -15,17 +18,16 @@ Never commit the token. The workflow reads it from the repository secret.
 
 ## What runs
 
-- `.github/workflows/render-worker.yml` runs every 5 minutes and on manual
-  dispatch. `concurrency` prevents overlapping claims.
-- The agent registers, claims one job with the 120-second lease, heartbeats
-every 25 seconds (even while FFmpeg blocks), downloads the approved scene
-  assets, renders 1080x1920 H.264/AAC with burned-in captions, and uploads the
-  MP4, SRT/VTT, thumbnail and frame audit into R2.
+- Every 5 minutes and on manual dispatch. `concurrency` prevents overlap.
+- The agent registers, claims one job with a 120-second lease, heartbeats every
+  25 seconds (even while FFmpeg blocks), downloads the approved scene assets,
+  renders 1080x1920 H.264/AAC with burned-in captions, and uploads the MP4,
+  SRT/VTT, thumbnail and frame audit into R2.
 
 ## Honest limits
 
-- GitHub scheduled workflows are not always-on: the shortest reliable interval
-  is about 5 minutes, and GitHub disables schedules after 60 days of inactivity.
-- A queued job waits until the next run. Use the portal's **Render now** button
-  after setting `GITHUB_REPO` / `GITHUB_DISPATCH_TOKEN` in the site deployment
-  secrets for an immediate dispatch.
+- GitHub schedules are not always-on: the shortest reliable interval is about
+  5 minutes, and GitHub disables schedules after 60 days of inactivity.
+- A queued job waits for the next run. The portal's **Render now** button
+  dispatches immediately once the site has `GITHUB_REPO` and
+  `GITHUB_DISPATCH_TOKEN` deployment secrets.
