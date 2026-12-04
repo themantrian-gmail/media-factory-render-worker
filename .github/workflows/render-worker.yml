@@ -1,20 +1,17 @@
 name: render-worker
 
-# Free scheduled renderer: every 5 minutes, plus a manual dispatch from the
-# portal ("Render now").
-#
-# Runs are serialised, but a new run now replaces an older one instead of
-# queueing behind it: a hung download used to hold the lock for hours while
-# doing nothing, and a claimed job is only ever held by a lease, so the next
-# run re-claims it safely after the lease expires.
+# Free scheduled renderer. One long-lived run holds the Preview queue and polls
+# every 10 seconds; the next run waits behind it and takes over when it rotates.
+# A claimed job is protected by a 120 s lease, so even a hard cancellation can
+# never leave a job locked: the reaper requeues it on the next claim.
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/10 * * * *'
 
 concurrency:
   group: media-factory-render-worker
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -27,7 +24,7 @@ env:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +54,7 @@ jobs:
         run: python -u render_worker.py --check || true
 
       - name: Claim and render jobs
-        timeout-minutes: 340
+        timeout-minutes: 60
         env:
           MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
           MF_WORKER_ID: gh-${{ github.run_id }}
@@ -66,6 +63,7 @@ jobs:
           MF_POLL_SECONDS: '10'
           PYTHONUNBUFFERED: '1'
           PYTHONFAULTHANDLER: '1'
-          # Rotate every few hours so one run never holds the queue indefinitely.
-          MF_MAX_RUNTIME_SECONDS: '10800'
+          # Exit before the step timeout so the next scheduled run takes over
+          # cleanly instead of being cut off mid-render.
+          MF_MAX_RUNTIME_SECONDS: '3300'
         run: python -u render_worker.py
