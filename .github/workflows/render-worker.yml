@@ -1,7 +1,12 @@
 name: render-worker
 
 # Free scheduled renderer: every 5 minutes, plus a manual dispatch from the
-# portal ("Render now"). concurrency guarantees two runs never claim at once.
+# portal ("Render now").
+#
+# Runs are serialised, but a new run now replaces an older one instead of
+# queueing behind it: a hung download used to hold the lock for hours while
+# doing nothing, and a claimed job is only ever held by a lease, so the next
+# run re-claims it safely after the lease expires.
 on:
   workflow_dispatch:
   schedule:
@@ -9,7 +14,7 @@ on:
 
 concurrency:
   group: media-factory-render-worker
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,24 +36,28 @@ jobs:
           python-version: '3.11'
 
       - name: Install FFmpeg and fonts
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
       - name: Fetch the exact deployed agent
+        timeout-minutes: 5
         run: |
           test -n "$MF_ORIGIN"
-          curl -fsSL "$MF_ORIGIN/render-agent.py" -o render_worker.py
-          curl -fsSL "$MF_ORIGIN/render-agent-requirements.txt" -o requirements.txt
+          curl -fsSL --max-time 45 --retry 3 "$MF_ORIGIN/render-agent.py" -o render_worker.py
+          curl -fsSL --max-time 45 --retry 3 "$MF_ORIGIN/render-agent-requirements.txt" -o requirements.txt
           python -m py_compile render_worker.py
           pip install -r requirements.txt
 
       - name: Verify agent capabilities
+        timeout-minutes: 3
         env:
           MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
         run: python -u render_worker.py --check || true
 
       - name: Claim and render jobs
+        timeout-minutes: 340
         env:
           MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
           MF_WORKER_ID: gh-${{ github.run_id }}
@@ -57,5 +66,6 @@ jobs:
           MF_POLL_SECONDS: '10'
           PYTHONUNBUFFERED: '1'
           PYTHONFAULTHANDLER: '1'
-          MF_MAX_RUNTIME_SECONDS: '19800'
+          # Rotate every few hours so one run never holds the queue indefinitely.
+          MF_MAX_RUNTIME_SECONDS: '10800'
         run: python -u render_worker.py
