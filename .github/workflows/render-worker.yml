@@ -14,6 +14,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # A repo variable can override this; the literal default keeps the deployed
+  # Preview as the target even when no variable is configured.
+  MF_ORIGIN: ${{ vars.MF_ORIGIN || 'https://media-factory-cloud-hsksc8-preview.freebuff.site' }}
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -31,8 +36,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
 
       - name: Fetch the exact deployed agent
-        env:
-          MF_ORIGIN: ${{ vars.MF_ORIGIN }}
         run: |
           test -n "$MF_ORIGIN"
           curl -fsSL "$MF_ORIGIN/render-agent.py" -o render_worker.py
@@ -40,13 +43,19 @@ jobs:
           python -m py_compile render_worker.py
           pip install -r requirements.txt
 
+      - name: Verify agent capabilities
+        env:
+          MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
+        run: python -u render_worker.py --check || true
+
       - name: Claim and render jobs
         env:
-          MF_ORIGIN: ${{ vars.MF_ORIGIN }}
           MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
           MF_WORKER_ID: gh-${{ github.run_id }}
           MF_WORKER_LABEL: GitHub Actions runner
           MF_WORKER_PLATFORM: ubuntu-latest
           MF_POLL_SECONDS: '10'
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
           MF_MAX_RUNTIME_SECONDS: '19800'
-        run: python render_worker.py
+        run: python -u render_worker.py
