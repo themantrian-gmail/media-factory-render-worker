@@ -1,17 +1,24 @@
 name: render-worker
 
-# Temporary: replace the hung run that is holding the serialization lock.
+# Free scheduled renderer. One long-lived run holds the Preview queue and polls
+# every 10 seconds; the next run waits behind it and takes over when it rotates.
+# A claimed job is protected by a 120 s lease, so even a hard cancellation can
+# never leave a job locked: the reaper requeues it on the next claim.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
 
 concurrency:
   group: media-factory-render-worker
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
+  # A repo variable can override this; the literal default keeps the deployed
+  # Preview as the target even when no variable is configured.
   MF_ORIGIN: ${{ vars.MF_ORIGIN || 'https://media-factory-cloud-hsksc8-preview.freebuff.site' }}
 
 jobs:
@@ -19,5 +26,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 70
     steps:
-      - name: Report replacement
-        run: echo "replacing hung run"
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg and fonts
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+      - name: Fetch the exact deployed agent
+        timeout-minutes: 5
+        run: |
+          test -n "$MF_ORIGIN"
+          curl -fsSL --max-time 45 --retry 3 "$MF_ORIGIN/render-agent.py" -o render_worker.py
+          curl -fsSL --max-time 45 --retry 3 "$MF_ORIGIN/render-agent-requirements.txt" -o requirements.txt
+          python -m py_compile render_worker.py
+          pip install -r requirements.txt
+
+      - name: Verify agent capabilities
+        timeout-minutes: 3
+        env:
+          MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
+        run: python -u render_worker.py --check || true
+
+      - name: Claim and render jobs
+        timeout-minutes: 60
+        env:
+          MF_WORKER_TOKEN: ${{ secrets.RENDER_WORKER_TOKEN }}
+          MF_WORKER_ID: gh-${{ github.run_id }}
+          MF_WORKER_LABEL: GitHub Actions runner
+          MF_WORKER_PLATFORM: ubuntu-latest
+          MF_POLL_SECONDS: '10'
+          PYTHONUNBUFFERED: '1'
+          PYTHONFAULTHANDLER: '1'
+          # Exit before the step timeout so the next scheduled run takes over
+          # cleanly instead of being cut off mid-render.
+          MF_MAX_RUNTIME_SECONDS: '3300'
+        run: python -u render_worker.py
